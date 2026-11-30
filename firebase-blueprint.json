@@ -1,0 +1,145 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile for ClearFrame Studio",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "photoURL": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "email", "photoURL", "createdAt", "updatedAt"]
+    },
+    "VideoArchiveItem": {
+      "title": "VideoArchiveItem",
+      "description": "Saved or exported video record in the user archive",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "sourceWidth": {
+          "type": "integer"
+        },
+        "sourceHeight": {
+          "type": "integer"
+        },
+        "outputWidth": {
+          "type": "integer"
+        },
+        "outputHeight": {
+          "type": "integer"
+        },
+        "aspectPreset": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "duration": {
+          "type": "number"
+        },
+        "fileSizeBytes": {
+          "type": "integer"
+        },
+        "hasExportedFile": {
+          "type": "boolean"
+        },
+        "archiveFileId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "thumbnailDataUrl": {
+          "type": "string",
+          "maxLength": 120000
+        },
+        "watermarkCount": {
+          "type": "integer"
+        },
+        "watermarks": {
+          "type": "array",
+          "description": "Up to 12 watermark region definitions"
+        },
+        "crop": {
+          "type": "object",
+          "description": "Crop rectangle { x, y, width, height }"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "id",
+        "ownerId",
+        "title",
+        "sourceWidth",
+        "sourceHeight",
+        "outputWidth",
+        "outputHeight",
+        "aspectPreset",
+        "duration",
+        "fileSizeBytes",
+        "hasExportedFile",
+        "archiveFileId",
+        "thumbnailDataUrl",
+        "watermarkCount",
+        "watermarks",
+        "crop",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile document containing user PII (email, displayName, photoURL)"
+    },
+    "/users/{userId}/archives/{archiveId}": {
+      "schema": { "$ref": "#/entities/VideoArchiveItem" },
+      "description": "Saved video archive entries belonging strictly to the owning user"
+    }
+  }
+}

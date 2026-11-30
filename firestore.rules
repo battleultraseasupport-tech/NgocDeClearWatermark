@@ -1,0 +1,204 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Global Hardened Primitives ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    // --- Validation Blueprints ---
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'createdAt', 'updatedAt'])
+        && data.uid is string
+        && isValidId(data.uid)
+        && data.uid == request.auth.uid
+        && data.uid == userId
+        && data.displayName is string
+        && data.displayName.size() <= 120
+        && data.email is string
+        && data.email.size() <= 200
+        && data.photoURL is string
+        && data.photoURL.size() <= 500
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCrop(crop) {
+      return crop is map
+        && crop.keys().hasAll(['x', 'y', 'width', 'height'])
+        && crop.keys().hasOnly(['x', 'y', 'width', 'height'])
+        && crop.x is number && crop.x >= 0
+        && crop.y is number && crop.y >= 0
+        && crop.width is number && crop.width >= 2
+        && crop.height is number && crop.height >= 2;
+    }
+
+    function isValidWatermarks(list) {
+      return list is list
+        && list.size() <= 12
+        && (list.size() == 0 || (list[0] is map && list[0].keys().hasAll(['id', 'x', 'y', 'width', 'height', 'mode'])));
+    }
+
+    function isValidArchiveItem(data, userId, archiveId) {
+      return data.keys().hasAll([
+          'id',
+          'ownerId',
+          'title',
+          'sourceWidth',
+          'sourceHeight',
+          'outputWidth',
+          'outputHeight',
+          'aspectPreset',
+          'duration',
+          'fileSizeBytes',
+          'hasExportedFile',
+          'archiveFileId',
+          'thumbnailDataUrl',
+          'watermarkCount',
+          'watermarks',
+          'crop',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'id',
+          'ownerId',
+          'title',
+          'sourceWidth',
+          'sourceHeight',
+          'outputWidth',
+          'outputHeight',
+          'aspectPreset',
+          'duration',
+          'fileSizeBytes',
+          'hasExportedFile',
+          'archiveFileId',
+          'thumbnailDataUrl',
+          'watermarkCount',
+          'watermarks',
+          'crop',
+          'createdAt',
+          'updatedAt'
+        ])
+        && isValidId(data.id)
+        && data.id == archiveId
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.title is string
+        && data.title.size() >= 1
+        && data.title.size() <= 160
+        && data.sourceWidth is int && data.sourceWidth >= 2 && data.sourceWidth <= 8192
+        && data.sourceHeight is int && data.sourceHeight >= 2 && data.sourceHeight <= 8192
+        && data.outputWidth is int && data.outputWidth >= 2 && data.outputWidth <= 8192
+        && data.outputHeight is int && data.outputHeight >= 2 && data.outputHeight <= 8192
+        && data.aspectPreset is string && data.aspectPreset.size() >= 1 && data.aspectPreset.size() <= 32
+        && data.duration is number && data.duration >= 0
+        && data.fileSizeBytes is int && data.fileSizeBytes >= 0
+        && data.hasExportedFile is bool
+        && data.archiveFileId is string && data.archiveFileId.size() <= 128
+        && data.thumbnailDataUrl is string && data.thumbnailDataUrl.size() <= 120000
+        && data.watermarkCount is int && data.watermarkCount >= 0 && data.watermarkCount <= 12
+        && isValidWatermarks(data.watermarks)
+        && isValidCrop(data.crop)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Collection Rules ---
+    match /users/{userId} {
+      allow get: if isOwner(userId) && isValidId(userId);
+      allow list: if false;
+      allow create: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser()
+        && isOwner(userId)
+        && isValidId(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'photoURL', 'updatedAt']);
+      allow delete: if isVerifiedUser() && isOwner(userId) && isValidId(userId);
+
+      match /archives/{archiveId} {
+        allow get: if isOwner(userId)
+          && isValidId(userId)
+          && isValidId(archiveId)
+          && existing().ownerId == request.auth.uid;
+        allow list: if isOwner(userId)
+          && resource.data.ownerId == request.auth.uid;
+        allow create: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(archiveId)
+          && isValidArchiveItem(incoming(), userId, archiveId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(archiveId)
+          && isValidArchiveItem(incoming(), userId, archiveId)
+          && incoming().id == existing().id
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['title', 'updatedAt'])
+            || incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'outputWidth',
+              'outputHeight',
+              'aspectPreset',
+              'fileSizeBytes',
+              'hasExportedFile',
+              'archiveFileId',
+              'thumbnailDataUrl',
+              'watermarkCount',
+              'watermarks',
+              'crop',
+              'updatedAt'
+            ])
+          );
+        allow delete: if isVerifiedUser()
+          && isOwner(userId)
+          && isValidId(userId)
+          && isValidId(archiveId)
+          && existing().ownerId == request.auth.uid;
+      }
+    }
+  }
+}

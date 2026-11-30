@@ -1,0 +1,6 @@
+{
+  "name": "Ngọc Đế — Xóa Watermark & Cắt Khung Video & Ảnh",
+  "description": "Công cụ xử lý video MP4 chuyên nghiệp: xóa watermark sắc nét không mờ nhòe, cắt khung tỷ lệ TikTok, YouTube và tùy chỉnh độ phân giải chính xác.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
