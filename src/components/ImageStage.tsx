@@ -7,6 +7,7 @@ import {
 } from 'lucide-react';
 import { removeWatermarksFromFrame } from '../lib/sharpInpaint.ts';
 import type {
+  BrushStroke,
   CropRect,
   VideoMetadata,
   WatermarkRegion,
@@ -25,11 +26,12 @@ interface ImageStageProps {
     width: number;
     height: number;
   }) => void;
+  onAddBrushStroke: (regionId: string, stroke: BrushStroke) => void;
   crop: CropRect;
   lockedAspectRatio: number | null;
   onUpdateCrop: (next: CropRect) => void;
-  activeTool: 'watermark' | 'crop';
-  onChangeTool: (tool: 'watermark' | 'crop') => void;
+  activeTool: 'watermark' | 'brush' | 'crop';
+  onChangeTool: (tool: 'watermark' | 'brush' | 'crop') => void;
 }
 
 type DragAction =
@@ -55,6 +57,13 @@ type DragAction =
       startY: number;
       curX: number;
       curY: number;
+    }
+  | {
+      type: 'draw-brush';
+      regionId: string;
+      strokeId: string;
+      radius: number;
+      points: Array<{ x: number; y: number }>;
     }
   | {
       type: 'move-crop';
@@ -83,6 +92,7 @@ export const ImageStage: React.FC<ImageStageProps> = ({
   onSelectWatermark,
   onUpdateWatermark,
   onCreateWatermark,
+  onAddBrushStroke,
   crop,
   lockedAspectRatio,
   onUpdateCrop,
@@ -101,6 +111,7 @@ export const ImageStage: React.FC<ImageStageProps> = ({
   const [compareSplit, setCompareSplit] = useState(false);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [showLoupe, setShowLoupe] = useState(false);
+  const [brushRadius, setBrushRadius] = useState(24);
   const [pointerPos, setPointerPos] = useState<{ x: number; y: number } | null>(
     null
   );
@@ -268,6 +279,12 @@ export const ImageStage: React.FC<ImageStageProps> = ({
         return;
       }
 
+      if (drag.type === 'draw-brush') {
+        const nextPoints = [...drag.points, { x: Math.round(pt.x), y: Math.round(pt.y) }];
+        setDrag({ ...drag, points: nextPoints });
+        return;
+      }
+
       if (drag.type === 'move-wm') {
         const dx = pt.x - drag.startX;
         const dy = pt.y - drag.startY;
@@ -392,6 +409,15 @@ export const ImageStage: React.FC<ImageStageProps> = ({
         if (width >= 10 && height >= 10) {
           onCreateWatermark({ x, y, width, height });
         }
+      } else if (drag.type === 'draw-brush') {
+        if (drag.points.length > 0) {
+          const stroke: BrushStroke = {
+            id: drag.strokeId,
+            points: drag.points,
+            radius: drag.radius,
+          };
+          onAddBrushStroke(drag.regionId, stroke);
+        }
       }
       setDrag({ type: 'none' });
     };
@@ -405,6 +431,7 @@ export const ImageStage: React.FC<ImageStageProps> = ({
   }, [
     drag,
     lockedAspectRatio,
+    onAddBrushStroke,
     onCreateWatermark,
     onUpdateCrop,
     onUpdateWatermark,
@@ -423,6 +450,25 @@ export const ImageStage: React.FC<ImageStageProps> = ({
         startY: pt.y,
         curX: pt.x,
         curY: pt.y,
+      });
+    } else if (activeTool === 'brush') {
+      let targetRegionId = selectedWatermarkId;
+      if (!targetRegionId || watermarks.length === 0) {
+        const id = crypto.randomUUID();
+        onCreateWatermark({
+          x: Math.max(0, Math.round(pt.x - 50)),
+          y: Math.max(0, Math.round(pt.y - 30)),
+          width: 100,
+          height: 60,
+        });
+        return;
+      }
+      setDrag({
+        type: 'draw-brush',
+        regionId: targetRegionId,
+        strokeId: crypto.randomUUID(),
+        radius: brushRadius,
+        points: [{ x: Math.round(pt.x), y: Math.round(pt.y) }],
       });
     } else {
       onSelectWatermark(null);
@@ -467,12 +513,13 @@ export const ImageStage: React.FC<ImageStageProps> = ({
     (showLoupe && pointerPos !== null) ||
     drag.type === 'resize-wm' ||
     drag.type === 'move-wm' ||
-    drag.type === 'draw-wm';
+    drag.type === 'draw-wm' ||
+    drag.type === 'draw-brush';
 
   return (
     <div className="flex flex-col h-full bg-[#090B0F]">
       {/* Stage Toolbar */}
-      <div className="flex items-center justify-between gap-4 px-4 py-2.5 border-b border-white/[0.08] bg-[#101319]">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-white/[0.08] bg-[#101319]">
         <div className="flex items-center gap-1 p-0.5 bg-[#181C24] rounded-lg border border-white/[0.06]">
           <button
             type="button"
@@ -483,7 +530,18 @@ export const ImageStage: React.FC<ImageStageProps> = ({
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
             }`}
           >
-            Vẽ vùng xóa Watermark
+            Vẽ hộp chữ nhật
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTool('brush')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              activeTool === 'brush'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            Bôi cọ tự do (Brush)
           </button>
           <button
             type="button"
@@ -497,6 +555,26 @@ export const ImageStage: React.FC<ImageStageProps> = ({
             Di chuyển khung cắt
           </button>
         </div>
+
+        {activeTool === 'brush' && (
+          <div className="flex items-center gap-2 text-xs text-slate-300 bg-[#181C24] px-3 py-1 rounded-lg border border-white/[0.06]">
+            <span>Cỡ cọ:</span>
+            {[16, 24, 36, 48].map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setBrushRadius(sz)}
+                className={`w-6 h-6 rounded flex items-center justify-center font-mono text-[11px] ${
+                  brushRadius === sz
+                    ? 'bg-amber-500 text-[#0B0D11] font-bold'
+                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]'
+                }`}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <button
@@ -566,7 +644,12 @@ export const ImageStage: React.FC<ImageStageProps> = ({
             top: offsetY,
             width: dispW,
             height: dispH,
-            cursor: activeTool === 'watermark' ? 'crosshair' : 'default',
+            cursor:
+              activeTool === 'watermark'
+                ? 'crosshair'
+                : activeTool === 'brush'
+                  ? 'crosshair'
+                  : 'default',
           }}
           className="bg-black shadow-2xl ring-1 ring-white/10"
           onPointerDown={handleStagePointerDown}
@@ -672,7 +755,7 @@ export const ImageStage: React.FC<ImageStageProps> = ({
             ))}
           </div>
 
-          {/* Watermark Regions */}
+          {/* Watermark Regions & Brush Strokes */}
           {watermarks.map((wm, idx) => {
             const isSel = wm.id === selectedWatermarkId;
             return (
@@ -703,8 +786,29 @@ export const ImageStage: React.FC<ImageStageProps> = ({
                 }`}
               >
                 <div className="absolute -top-5 left-0 px-1.5 py-0.5 bg-amber-500 text-[#0B0D11] text-[10px] font-semibold font-mono tabular-nums rounded-t whitespace-nowrap pointer-events-none">
-                  WM {idx + 1} · {wm.width}×{wm.height}
+                  WM {idx + 1} {wm.brushStrokes?.length ? `· ${wm.brushStrokes.length} cọ` : ''}
                 </div>
+
+                {wm.brushStrokes?.map((stroke) => (
+                  <svg
+                    key={stroke.id}
+                    className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
+                  >
+                    <path
+                      d={stroke.points
+                        .map(
+                          (p, i) =>
+                            `${i === 0 ? 'M' : 'L'} ${(p.x - wm.x) * displayScale} ${(p.y - wm.y) * displayScale}`
+                        )
+                        .join(' ')}
+                      fill="none"
+                      stroke="rgba(245, 158, 11, 0.85)"
+                      strokeWidth={stroke.radius * 2 * displayScale}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                ))}
 
                 {isSel &&
                   HANDLES.map((h) => (
@@ -729,6 +833,24 @@ export const ImageStage: React.FC<ImageStageProps> = ({
               </div>
             );
           })}
+
+          {drag.type === 'draw-brush' && (
+            <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+              <path
+                d={drag.points
+                  .map(
+                    (p, i) =>
+                      `${i === 0 ? 'M' : 'L'} ${p.x * displayScale} ${p.y * displayScale}`
+                  )
+                  .join(' ')}
+                fill="none"
+                stroke="rgba(245, 158, 11, 0.9)"
+                strokeWidth={drag.radius * 2 * displayScale}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
 
           {drag.type === 'draw-wm' && (
             <div

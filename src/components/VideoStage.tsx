@@ -12,6 +12,7 @@ import {
 import { removeWatermarksFromFrame } from '../lib/sharpInpaint.ts';
 import { formatTimecode } from '../lib/presets.ts';
 import type {
+  BrushStroke,
   CropRect,
   VideoMetadata,
   WatermarkRegion,
@@ -30,11 +31,12 @@ interface VideoStageProps {
     width: number;
     height: number;
   }) => void;
+  onAddBrushStroke: (regionId: string, stroke: BrushStroke) => void;
   crop: CropRect;
   lockedAspectRatio: number | null;
   onUpdateCrop: (next: CropRect) => void;
-  activeTool: 'watermark' | 'crop';
-  onChangeTool: (tool: 'watermark' | 'crop') => void;
+  activeTool: 'watermark' | 'brush' | 'crop';
+  onChangeTool: (tool: 'watermark' | 'brush' | 'crop') => void;
 }
 
 type DragAction =
@@ -60,6 +62,13 @@ type DragAction =
       startY: number;
       curX: number;
       curY: number;
+    }
+  | {
+      type: 'draw-brush';
+      regionId: string;
+      strokeId: string;
+      radius: number;
+      points: Array<{ x: number; y: number }>;
     }
   | {
       type: 'move-crop';
@@ -88,6 +97,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   onSelectWatermark,
   onUpdateWatermark,
   onCreateWatermark,
+  onAddBrushStroke,
   crop,
   lockedAspectRatio,
   onUpdateCrop,
@@ -108,6 +118,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const [compareSplit, setCompareSplit] = useState(false);
   const [splitRatio, setSplitRatio] = useState(0.5);
   const [showLoupe, setShowLoupe] = useState(false);
+  const [brushRadius, setBrushRadius] = useState(24);
   const [pointerVideoPos, setPointerVideoPos] = useState<{
     x: number;
     y: number;
@@ -117,7 +128,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   const srcW = metadata.width || 1280;
   const srcH = metadata.height || 720;
 
-  // Measure viewport container cleanly
   useEffect(() => {
     const el = containerRef.current;
     if (!el) return;
@@ -133,7 +143,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     return () => ro.disconnect();
   }, []);
 
-  // Compute exact 1:1 display geometry inside stage
   const pad = 20;
   const availW = Math.max(100, stageSize.width - pad * 2);
   const availH = Math.max(100, stageSize.height - pad * 2);
@@ -157,7 +166,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     [displayScale, offsetX, offsetY, srcH, srcW]
   );
 
-  // Render sharp watermark-removed frame onto canvas whenever paused or settings change
   const renderCleanedPreview = useCallback(() => {
     const video = videoRef.current;
     const canvas = previewCanvasRef.current;
@@ -244,7 +252,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     }
   }, [isPlaying, currentTime, renderCleanedPreview]);
 
-  // Update precision 2.5x loupe when enabled or dragging watermark
   useEffect(() => {
     if (!showLoupe && drag.type === 'none') return;
     if (!pointerVideoPos) return;
@@ -257,7 +264,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     const lctx = loupe.getContext('2d');
     if (!lctx) return;
 
-    const zoomSize = 56; // 56x56 source pixels magnified into 140x140
+    const zoomSize = 56;
     const sx = Math.max(
       0,
       Math.min(srcW - zoomSize, pointerVideoPos.x - zoomSize / 2)
@@ -297,54 +304,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     [metadata.duration, metadata.fps]
   );
 
-  // Keyboard shortcuts for Space play/pause & 1px arrow nudging
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      const target = e.target as HTMLElement | null;
-      if (
-        target &&
-        (target.tagName === 'INPUT' ||
-          target.tagName === 'TEXTAREA' ||
-          target.tagName === 'SELECT')
-      ) {
-        return;
-      }
-      if (e.code === 'Space') {
-        e.preventDefault();
-        togglePlay();
-        return;
-      }
-      if (
-        selectedWatermarkId &&
-        ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(e.key)
-      ) {
-        const wm = watermarks.find((w) => w.id === selectedWatermarkId);
-        if (!wm) return;
-        e.preventDefault();
-        const step = e.shiftKey ? 10 : 1;
-        let nx = wm.x;
-        let ny = wm.y;
-        if (e.key === 'ArrowLeft') nx -= step;
-        if (e.key === 'ArrowRight') nx += step;
-        if (e.key === 'ArrowUp') ny -= step;
-        if (e.key === 'ArrowDown') ny += step;
-        nx = Math.max(0, Math.min(srcW - wm.width, nx));
-        ny = Math.max(0, Math.min(srcH - wm.height, ny));
-        onUpdateWatermark(wm.id, { x: nx, y: ny });
-      }
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [
-    onUpdateWatermark,
-    selectedWatermarkId,
-    srcH,
-    srcW,
-    togglePlay,
-    watermarks,
-  ]);
-
-  // Global pointer move & up handling for smooth drag/resize
   useEffect(() => {
     if (drag.type === 'none') return;
 
@@ -359,6 +318,12 @@ export const VideoStage: React.FC<VideoStageProps> = ({
 
       if (drag.type === 'draw-wm') {
         setDrag({ ...drag, curX: pt.x, curY: pt.y });
+        return;
+      }
+
+      if (drag.type === 'draw-brush') {
+        const nextPoints = [...drag.points, { x: Math.round(pt.x), y: Math.round(pt.y) }];
+        setDrag({ ...drag, points: nextPoints });
         return;
       }
 
@@ -447,7 +412,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         }
 
         if (lockedAspectRatio && lockedAspectRatio > 0) {
-          // Enforce locked aspect ratio cleanly within video bounds
           if (drag.handle === 'n' || drag.handle === 's') {
             width = height * lockedAspectRatio;
             if (x + width > srcW) {
@@ -487,6 +451,15 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         if (width >= 10 && height >= 10) {
           onCreateWatermark({ x, y, width, height });
         }
+      } else if (drag.type === 'draw-brush') {
+        if (drag.points.length > 0) {
+          const stroke: BrushStroke = {
+            id: drag.strokeId,
+            points: drag.points,
+            radius: drag.radius,
+          };
+          onAddBrushStroke(drag.regionId, stroke);
+        }
       }
       setDrag({ type: 'none' });
     };
@@ -500,6 +473,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
   }, [
     drag,
     lockedAspectRatio,
+    onAddBrushStroke,
     onCreateWatermark,
     onUpdateCrop,
     onUpdateWatermark,
@@ -518,6 +492,26 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         startY: pt.y,
         curX: pt.x,
         curY: pt.y,
+      });
+    } else if (activeTool === 'brush') {
+      let targetRegionId = selectedWatermarkId;
+      if (!targetRegionId || watermarks.length === 0) {
+        // Create a default watermark region if none selected
+        const id = crypto.randomUUID();
+        onCreateWatermark({
+          x: Math.max(0, Math.round(pt.x - 50)),
+          y: Math.max(0, Math.round(pt.y - 30)),
+          width: 100,
+          height: 60,
+        });
+        return;
+      }
+      setDrag({
+        type: 'draw-brush',
+        regionId: targetRegionId,
+        strokeId: crypto.randomUUID(),
+        radius: brushRadius,
+        points: [{ x: Math.round(pt.x), y: Math.round(pt.y) }],
       });
     } else {
       onSelectWatermark(null);
@@ -562,12 +556,13 @@ export const VideoStage: React.FC<VideoStageProps> = ({
     (showLoupe && pointerVideoPos !== null) ||
     drag.type === 'resize-wm' ||
     drag.type === 'move-wm' ||
-    drag.type === 'draw-wm';
+    drag.type === 'draw-wm' ||
+    drag.type === 'draw-brush';
 
   return (
     <div className="flex flex-col h-full bg-[#090B0F]">
-      {/* Stage Top Toolbar */}
-      <div className="flex items-center justify-between gap-4 px-4 py-2.5 border-b border-white/[0.08] bg-[#101319]">
+      {/* Stage Toolbar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-white/[0.08] bg-[#101319]">
         <div className="flex items-center gap-1 p-0.5 bg-[#181C24] rounded-lg border border-white/[0.06]">
           <button
             type="button"
@@ -578,7 +573,18 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 : 'text-slate-400 hover:text-slate-200 border border-transparent'
             }`}
           >
-            Vẽ vùng xóa Watermark
+            Vẽ hộp chữ nhật
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeTool('brush')}
+            className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+              activeTool === 'brush'
+                ? 'bg-amber-500/20 text-amber-300 border border-amber-500/30'
+                : 'text-slate-400 hover:text-slate-200 border border-transparent'
+            }`}
+          >
+            Bôi cọ tự do (Brush)
           </button>
           <button
             type="button"
@@ -592,6 +598,26 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             Di chuyển khung cắt
           </button>
         </div>
+
+        {activeTool === 'brush' && (
+          <div className="flex items-center gap-2 text-xs text-slate-300 bg-[#181C24] px-3 py-1 rounded-lg border border-white/[0.06]">
+            <span>Cỡ cọ:</span>
+            {[16, 24, 36, 48].map((sz) => (
+              <button
+                key={sz}
+                type="button"
+                onClick={() => setBrushRadius(sz)}
+                className={`w-6 h-6 rounded flex items-center justify-center font-mono text-[11px] ${
+                  brushRadius === sz
+                    ? 'bg-amber-500 text-[#0B0D11] font-bold'
+                    : 'bg-white/[0.06] text-slate-300 hover:bg-white/[0.12]'
+                }`}
+              >
+                {sz}
+              </button>
+            ))}
+          </div>
+        )}
 
         <div className="flex items-center gap-2">
           <button
@@ -642,7 +668,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         </div>
       </div>
 
-      {/* Main Canvas Stage */}
+      {/* Main Stage */}
       <div
         ref={containerRef}
         className="relative flex-1 overflow-hidden select-none"
@@ -654,7 +680,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           if (drag.type === 'none') setPointerVideoPos(null);
         }}
       >
-        {/* Scaled Video + Overlay Frame */}
         <div
           style={{
             position: 'absolute',
@@ -662,12 +687,16 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             top: offsetY,
             width: dispW,
             height: dispH,
-            cursor: activeTool === 'watermark' ? 'crosshair' : 'default',
+            cursor:
+              activeTool === 'watermark'
+                ? 'crosshair'
+                : activeTool === 'brush'
+                  ? 'crosshair'
+                  : 'default',
           }}
           className="bg-black shadow-2xl ring-1 ring-white/10"
           onPointerDown={handleStagePointerDown}
         >
-          {/* Underlying HTML5 Video */}
           <video
             ref={videoRef}
             src={videoUrl}
@@ -694,7 +723,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             className="w-full h-full object-contain pointer-events-none"
           />
 
-          {/* Sharp Watermark-Removed Canvas (visible whenever paused & previewClean) */}
           <canvas
             ref={previewCanvasRef}
             className={`absolute inset-0 w-full h-full pointer-events-none transition-opacity duration-100 ${
@@ -702,7 +730,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             }`}
           />
 
-          {/* Outside-Crop Dimming Scrim (4 rects around crop box) */}
+          {/* Outside-Crop Dimming Scrim */}
           <div
             className="absolute left-0 top-0 right-0 bg-black/60 pointer-events-none"
             style={{ height: Math.max(0, cropTop) }}
@@ -728,7 +756,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             }}
           />
 
-          {/* Interactive Blue Crop Frame */}
+          {/* Crop Box */}
           <div
             style={{
               left: cropLeft,
@@ -753,7 +781,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               });
             }}
           >
-            {/* Rule of thirds subtle grid */}
             <div className="absolute inset-0 grid grid-cols-3 grid-rows-3 pointer-events-none">
               <div className="border-r border-b border-white/15" />
               <div className="border-r border-b border-white/15" />
@@ -766,12 +793,10 @@ export const VideoStage: React.FC<VideoStageProps> = ({
               <div />
             </div>
 
-            {/* Crop Size Readout */}
             <div className="absolute left-1.5 top-1.5 px-1.5 py-0.5 bg-blue-600/90 text-[10px] font-mono tabular-nums text-white rounded pointer-events-none">
               Khung cắt · {crop.width}×{crop.height}
             </div>
 
-            {/* 8 Crop Resize Handles (always interactive!) */}
             {HANDLES.map((h) => (
               <div
                 key={`crop-${h}`}
@@ -793,7 +818,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             ))}
           </div>
 
-          {/* Interactive Amber Watermark Regions */}
+          {/* Watermark Regions & Brush Strokes */}
           {watermarks.map((wm, idx) => {
             const isSel = wm.id === selectedWatermarkId;
             return (
@@ -824,8 +849,30 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 }`}
               >
                 <div className="absolute -top-5 left-0 px-1.5 py-0.5 bg-amber-500 text-[#0B0D11] text-[10px] font-semibold font-mono tabular-nums rounded-t whitespace-nowrap pointer-events-none">
-                  WM {idx + 1} · {wm.width}×{wm.height}
+                  WM {idx + 1} {wm.brushStrokes?.length ? `· ${wm.brushStrokes.length} cọ` : ''}
                 </div>
+
+                {/* Render Brush Strokes inside Region */}
+                {wm.brushStrokes?.map((stroke) => (
+                  <svg
+                    key={stroke.id}
+                    className="absolute inset-0 w-full h-full pointer-events-none overflow-visible"
+                  >
+                    <path
+                      d={stroke.points
+                        .map(
+                          (p, i) =>
+                            `${i === 0 ? 'M' : 'L'} ${(p.x - wm.x) * displayScale} ${(p.y - wm.y) * displayScale}`
+                        )
+                        .join(' ')}
+                      fill="none"
+                      stroke="rgba(245, 158, 11, 0.85)"
+                      strokeWidth={stroke.radius * 2 * displayScale}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                ))}
 
                 {isSel &&
                   HANDLES.map((h) => (
@@ -851,7 +898,25 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             );
           })}
 
-          {/* In-Progress Drawn Watermark Box */}
+          {/* Active Drawing Brush Stroke */}
+          {drag.type === 'draw-brush' && (
+            <svg className="absolute inset-0 w-full h-full pointer-events-none overflow-visible">
+              <path
+                d={drag.points
+                  .map(
+                    (p, i) =>
+                      `${i === 0 ? 'M' : 'L'} ${p.x * displayScale} ${p.y * displayScale}`
+                  )
+                  .join(' ')}
+                fill="none"
+                stroke="rgba(245, 158, 11, 0.9)"
+                strokeWidth={drag.radius * 2 * displayScale}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            </svg>
+          )}
+
           {drag.type === 'draw-wm' && (
             <div
               style={{
@@ -864,7 +929,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
             />
           )}
 
-          {/* Before / After Comparison Vertical Divider */}
           {compareSplit && previewClean && !isPlaying && (
             <div
               style={{ left: `${splitRatio * 100}%` }}
@@ -881,7 +945,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
           )}
         </div>
 
-        {/* Precision 2.5x Magnifier Loupe */}
         {isLoupeVisible && pointerVideoPos && (
           <div className="absolute right-4 bottom-4 z-30 pointer-events-none bg-[#101319] border border-white/20 rounded-lg overflow-hidden shadow-2xl">
             <div className="relative w-[140px] h-[140px]">
@@ -891,7 +954,6 @@ export const VideoStage: React.FC<VideoStageProps> = ({
                 height={140}
                 className="w-full h-full"
               />
-              {/* Center crosshair */}
               <div className="absolute inset-x-0 top-1/2 h-px bg-amber-400/60" />
               <div className="absolute inset-y-0 left-1/2 w-px bg-amber-400/60" />
             </div>
@@ -902,7 +964,7 @@ export const VideoStage: React.FC<VideoStageProps> = ({
         )}
       </div>
 
-      {/* Bottom Transport & Timeline Bar */}
+      {/* Transport Bar */}
       <div className="px-4 py-3 border-t border-white/[0.08] bg-[#101319] flex items-center gap-4">
         <div className="flex items-center gap-1.5 shrink-0">
           <button

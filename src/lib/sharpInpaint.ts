@@ -834,6 +834,35 @@ export function removeWatermarksFromFrame(
     const pad = clampInt(reg.searchRadius || 36, 16, 64);
     const roi = extractRoi(frame, rx, ry, rw, rh, pad);
 
+    if (reg.brushStrokes && reg.brushStrokes.length > 0) {
+      const { x0, y0, roiW, roiH, known } = roi;
+      for (const stroke of reg.brushStrokes) {
+        const radius = stroke.radius || 16;
+        const pts = stroke.points;
+        for (let i = 0; i < pts.length; i++) {
+          const p = pts[i];
+          const cx = p.x - x0;
+          const cy = p.y - y0;
+          const rSq = radius * radius;
+          const minX = Math.max(0, Math.floor(cx - radius));
+          const maxX = Math.min(roiW - 1, Math.ceil(cx + radius));
+          const minY = Math.max(0, Math.floor(cy - radius));
+          const maxY = Math.min(roiH - 1, Math.ceil(cy + radius));
+
+          for (let y = minY; y <= maxY; y++) {
+            const dy = y - cy;
+            const row = y * roiW;
+            for (let x = minX; x <= maxX; x++) {
+              const dx = x - cx;
+              if (dx * dx + dy * dy <= rSq) {
+                known[row + x] = 0;
+              }
+            }
+          }
+        }
+      }
+    }
+
     if (reg.mode === 'alpha-matte') {
       runAlphaMatteRemoval(roi, reg.alphaStrength ?? 45, reg.sharpness ?? 65);
     } else if (reg.mode === 'edge-lock') {

@@ -153,19 +153,35 @@ export const WatermarkPanel: React.FC<WatermarkPanelProps> = ({
                     </div>
                     <div className="text-[11px] font-mono tabular-nums text-slate-400 mt-0.5">
                       X:{wm.x} · Y:{wm.y} · {wm.width}×{wm.height}px
+                      {wm.brushStrokes?.length ? ` · ${wm.brushStrokes.length} cọ vẽ` : ''}
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onDelete(wm.id);
-                    }}
-                    title="Xóa vùng này"
-                    className="p-1.5 text-slate-400 hover:text-red-400 rounded transition-colors shrink-0"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  <div className="flex items-center gap-1">
+                    {wm.brushStrokes && wm.brushStrokes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          onUpdate(wm.id, { brushStrokes: [] });
+                        }}
+                        title="Xóa nét cọ"
+                        className="text-[10px] text-amber-400 hover:text-amber-300 px-1.5 py-0.5 bg-amber-500/15 rounded"
+                      >
+                        Xóa cọ
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onDelete(wm.id);
+                      }}
+                      title="Xóa vùng này"
+                      className="p-1.5 text-slate-400 hover:text-red-400 rounded transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
               );
             })}

@@ -3,6 +3,8 @@ import {
   GoogleAuthProvider,
   getAuth,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   type User,
 } from 'firebase/auth';
@@ -101,10 +103,40 @@ void testConnection();
 export async function signInWithGooglePopup(): Promise<User> {
   const provider = new GoogleAuthProvider();
   provider.setCustomParameters({ prompt: 'select_account' });
-  const result = await signInWithPopup(auth, provider);
-  await ensureUserProfile(result.user);
-  return result.user;
+  try {
+    const result = await signInWithPopup(auth, provider);
+    await ensureUserProfile(result.user);
+    return result.user;
+  } catch (err: unknown) {
+    const errorObj = err as { code?: string; message?: string };
+    if (
+      errorObj?.code === 'auth/unauthorized-domain' ||
+      errorObj?.code === 'auth/popup-blocked' ||
+      errorObj?.code === 'auth/popup-closed-by-user' ||
+      errorObj?.code === 'auth/cancelled-popup-request'
+    ) {
+      try {
+        await signInWithRedirect(auth, provider);
+        // Will redirect
+        return new Promise(() => {});
+      } catch (redirectErr) {
+        throw redirectErr;
+      }
+    }
+    throw err;
+  }
 }
+
+// Check redirect result on load
+void getRedirectResult(auth)
+  .then(async (result) => {
+    if (result?.user) {
+      await ensureUserProfile(result.user);
+    }
+  })
+  .catch(() => {
+    // ignore
+  });
 
 export async function signOutUser(): Promise<void> {
   await signOut(auth);

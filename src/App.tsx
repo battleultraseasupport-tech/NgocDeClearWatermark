@@ -35,6 +35,7 @@ import {
 } from './lib/presets.ts';
 import type {
   AspectPresetId,
+  BrushStroke,
   CropRect,
   OutputSettings,
   VideoArchiveItem,
@@ -165,7 +166,7 @@ export default function App() {
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isDraggingOver, setIsDraggingOver] = useState(false);
 
-  const [inspectorTab, setInspectorTab] = useState<'watermark' | 'crop'>('watermark');
+  const [inspectorTab, setInspectorTab] = useState<'watermark' | 'crop' | 'brush'>('watermark');
   const [watermarks, setWatermarks] = useState<WatermarkRegion[]>([]);
   const [selectedWatermarkId, setSelectedWatermarkId] = useState<string | null>(null);
 
@@ -338,6 +339,21 @@ export default function App() {
     (id: string, patch: Partial<WatermarkRegion>) => {
       setWatermarks((prev) =>
         prev.map((w) => (w.id === id ? { ...w, ...patch } : w))
+      );
+    },
+    []
+  );
+
+  const handleAddBrushStroke = useCallback(
+    (regionId: string, stroke: BrushStroke) => {
+      setWatermarks((prev) =>
+        prev.map((wm) => {
+          if (wm.id === regionId) {
+            const strokes = wm.brushStrokes ? [...wm.brushStrokes, stroke] : [stroke];
+            return { ...wm, brushStrokes: strokes };
+          }
+          return wm;
+        })
       );
     },
     []
@@ -837,6 +853,7 @@ export default function App() {
                   }}
                   onUpdateWatermark={handleUpdateWatermark}
                   onCreateWatermark={handleCreateWatermarkFromCanvas}
+                  onAddBrushStroke={handleAddBrushStroke}
                   crop={crop}
                   lockedAspectRatio={lockedAspectRatio}
                   onUpdateCrop={setCrop}
@@ -855,6 +872,7 @@ export default function App() {
                   }}
                   onUpdateWatermark={handleUpdateWatermark}
                   onCreateWatermark={handleCreateWatermarkFromCanvas}
+                  onAddBrushStroke={handleAddBrushStroke}
                   crop={crop}
                   lockedAspectRatio={lockedAspectRatio}
                   onUpdateCrop={setCrop}

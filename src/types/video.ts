@@ -1,5 +1,11 @@
 export type WatermarkMode = 'sharp-texture' | 'alpha-matte' | 'edge-lock';
 
+export interface BrushStroke {
+  id: string;
+  points: Array<{ x: number; y: number }>;
+  radius: number;
+}
+
 export interface WatermarkRegion {
   id: string;
   label: string;
@@ -11,6 +17,7 @@ export interface WatermarkRegion {
   sharpness: number; // 0 to 100
   searchRadius: number; // 16 to 64 px
   alphaStrength: number; // 10 to 90 % (used in alpha-matte mode)
+  brushStrokes?: BrushStroke[];
 }
 
 export interface CropRect {
